@@ -120,9 +120,10 @@ export function AppSidebar({ user }: { user: AuthUser }) {
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarMenu>
               {group.items
-                .filter(
-                  (item) =>
-                    !item.items?.length || item.items.some((sub) => canVisit(user, sub.href)),
+                .filter((item) =>
+                  item.items?.length
+                    ? item.items.some((sub) => canVisit(user, sub.href))
+                    : canVisit(user, item.href),
                 )
                 .map((item) =>
                   item.items?.length ? (

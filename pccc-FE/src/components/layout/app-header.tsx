@@ -70,12 +70,15 @@ export function AppHeader({ user }: { user: AuthUser }) {
     }
   }
 
-  const chuCaiDau = phien.hoTen
-    .trim()
-    .split(/\s+/)
-    .slice(-2)
-    .map((t) => t[0] ?? "")
-    .join("");
+  const chuCaiDau =
+    phien.hoTen
+      .replace(/\([^)]*\)/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(-2)
+      .map((t) => t[0]?.toLocaleUpperCase("vi-VN") ?? "")
+      .join("") || user.role;
 
   return (
     <header className="bg-background/85 sticky top-0 z-20 flex min-h-14 shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)] backdrop-blur-sm sm:px-5">
@@ -84,21 +87,39 @@ export function AppHeader({ user }: { user: AuthUser }) {
 
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
         <ol className="flex min-w-0 items-center gap-1 text-sm">
-          {crumbs.map((c, i) => (
-            <li key={c.href} className="flex min-w-0 items-center gap-1">
-              {i > 0 && <ChevronRight className="text-muted-foreground size-3.5 shrink-0" />}
-              {i === crumbs.length - 1 ? (
-                <span className="text-foreground truncate font-semibold">{c.label}</span>
-              ) : (
-                <Link
-                  href={c.href}
-                  className="text-muted-foreground hover:text-primary hidden truncate transition-colors sm:inline"
-                >
-                  {c.label}
-                </Link>
-              )}
-            </li>
-          ))}
+          {crumbs.map((c, i) => {
+            const isLast = i === crumbs.length - 1;
+            return (
+              <li
+                key={c.href}
+                className={
+                  isLast
+                    ? "flex min-w-0 items-center gap-1"
+                    : "hidden min-w-0 items-center gap-1 sm:flex"
+                }
+              >
+                {i > 0 && (
+                  <ChevronRight
+                    className={
+                      isLast
+                        ? "text-muted-foreground hidden size-3.5 shrink-0 sm:inline"
+                        : "text-muted-foreground size-3.5 shrink-0"
+                    }
+                  />
+                )}
+                {isLast ? (
+                  <span className="text-foreground truncate font-semibold">{c.label}</span>
+                ) : (
+                  <Link
+                    href={c.href}
+                    className="text-muted-foreground hover:text-primary truncate transition-colors"
+                  >
+                    {c.label}
+                  </Link>
+                )}
+              </li>
+            );
+          })}
         </ol>
       </nav>
 

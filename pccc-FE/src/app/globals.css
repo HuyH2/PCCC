@@ -190,3 +190,12 @@
     background-clip: content-box;
   }
 }
+
+/* Tránh trình duyệt di động (iOS Safari) tự động phóng to khi chạm vào trường < 16px */
+@media (max-width: 639.98px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
