@@ -13,7 +13,8 @@ import {
 } from "@/lib/legal-document-contract";
 import { apiData } from "@/lib/use-api-data";
 
-export const nativeSelectClass = "h-9 w-full rounded-md border bg-background px-3 text-sm";
+export const nativeSelectClass =
+  "h-11 w-full rounded-md border bg-background px-3 text-base sm:h-9 sm:text-sm";
 
 export function LegalDocumentEditor({
   document,

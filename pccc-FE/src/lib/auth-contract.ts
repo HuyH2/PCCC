@@ -46,6 +46,16 @@ export function canManageDocuments(user: AuthUser, action: "create" | "edit") {
 
 /** Preserve existing demo screens. Backend enforces permissions on its APIs. */
 export function canVisit(user: AuthUser, path: string) {
+  if (path === "/co-so" || path.startsWith("/co-so/")) {
+    if (!user.permissions.includes("M03.view") || !user.scopes.length) return false;
+    if (path === "/co-so/them") return user.permissions.includes("M03.create");
+    if (path.endsWith("/sua")) return user.permissions.includes("M03.edit");
+    return true;
+  }
+  if (path === "/vi-pham" || path.startsWith("/vi-pham/"))
+    return user.permissions.includes("M04.view") && user.scopes.length > 0;
+  if (path === "/su-co/thong-ke") return user.permissions.includes("M09.export");
+  if (path === "/su-co" || path.startsWith("/su-co/")) return user.permissions.includes("M09.view");
   if (path === "/bao-cao" || path.startsWith("/bao-cao/"))
     return user.permissions.includes("M08.view") && user.scopes.length > 0;
   if (path === "/tien-ich/export") {

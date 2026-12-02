@@ -429,3 +429,12 @@ Mẫu mục nhật ký:
 - `pnpm test` giới hạn 2 test worker chạy song song, tránh khởi tạo quá nhiều PGlite/WASM đồng thời theo số CPU.
 - Fixture Export 5.001 cơ sở dùng PostgreSQL generate_series thay vì 5.001 lời gọi async; giữ nguyên dữ liệu và assertion giới hạn 413/history rỗng.
 - Browser production + PGlite cô lập: điều kiện PCCC lưu/reload; chứng nhận ngày cấp + còn hạn/hết hạn sau sửa/reload; tra cứu CS001 → bấm kết quả → đúng chi tiết.
+
+### F17 — Sửa lỗi Mobile Compatibility & Release Smoke Testing (UC-SYS-06, BUG-018..023)
+
+- **Người làm / branch:** Bảo Hồ — `fix/mobile-compatibility-release-smoke`
+- **Mô tả:** Khắc phục 6 phát hiện từ đợt kiểm thử Mobile Compatibility (`360×800`, `390×844`, `768×1024`) và Release Smoke Testing E2E: nâng bản vá bảo mật Next.js `16.4.6` kèm `--webpack` cho `pnpm build` ổn định trên Windows; đồng bộ hiển thị menu Sidebar và `canVisit()` với quyền `M03`/`M04`/`M09` (ẩn các mục chưa cấp quyền thay vì dẫn tới `/khong-co-quyen`); đảm bảo cỡ chữ trường nhập/chọn ≥ `16px` trên viewport di động (`< 640px`) tránh iOS Safari auto-zoom; thay thế hộp thoại `window.prompt` liên tiếp và input tải tệp thô ở `/vi-pham` bằng `Dialog` form tiếng Việt chuẩn; ẩn dấu phân cách breadcrumb thừa trên màn hẹp và chuẩn hóa chữ viết tắt Avatar; loại trừ `.next-*/**` trong ESLint và đồng bộ mô tả API trong Test Plan.
+- **Backend:** Không đổi mã runtime hay dữ liệu seed (bảo toàn 100% hành vi fallback `GET /api/violations` của `F08` và ràng buộc `M09` chưa cấp mặc định).
+- **Frontend:** `pccc-FE/package.json`, `pccc-FE/src/lib/auth-contract.ts`, `pccc-FE/src/components/layout/app-sidebar.tsx`, `pccc-FE/src/components/layout/app-header.tsx`, `pccc-FE/src/components/forms/legal-document-editor.tsx`, `pccc-FE/src/app/globals.css`, `pccc-FE/src/app/(app)/vi-pham/vi-pham-client.tsx`, `eslint.config.mjs`, `docs/Test_Plan_Test_Cases_PCCC.md`.
+- **Test:** mở rộng `pccc-BE/test/mobile-web.test.js` và `tests/auth-integration.test.mjs`; chạy lại toàn bộ suite backend, integration, quét trình duyệt mobile 3 mức viewport và 8 luồng Release Smoke E2E.
+- **Ghi chú:** Ma trận quyền chính thức Q02 vẫn chờ phê duyệt; `BACKEND_URL` trong `next.config.ts` cần được cấu hình ngay tại bước `next build` khi triển khai.

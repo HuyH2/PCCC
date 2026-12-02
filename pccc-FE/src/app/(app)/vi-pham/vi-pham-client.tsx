@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 
 type Violation = {
   id: string; facilityId: string; facilityName: string; facilityAddress: string; type: string;
@@ -48,6 +49,15 @@ export function ViPhamClient({ canCreate, canEdit, canApprove }: { canCreate: bo
   const [selected, setSelected] = React.useState<Detail | null>(null);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  const [actionBusy, setActionBusy] = React.useState(false);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [actionModal, setActionModal] = React.useState<
+    | null
+    | { kind: "edit-violation"; description: string }
+    | { kind: "suspend" | "edit-suspend"; decisionNumber: string; reason: string; issuedOn: string; effectiveUntil: string }
+    | { kind: "remediation"; note: string; progress: string }
+    | { kind: "reject"; reason: string }
+  >(null);
   const [query, setQuery] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("all");
   const [facilityFilter, setFacilityFilter] = React.useState("all");
@@ -105,15 +115,62 @@ export function ViPhamClient({ canCreate, canEdit, canApprove }: { canCreate: bo
     finally { setSaving(false); }
   }
   async function perform(path: string, body?: unknown, method = "POST") {
-    if (!selected) return;
-    try { await api(`/api/violations/${encodeURIComponent(selected.violation.id)}/${path}`, method, body); toast.success("Đã cập nhật hồ sơ."); await reloadDetail(); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "Không thể cập nhật hồ sơ."); }
+    if (!selected) return false;
+    try { await api(`/api/violations/${encodeURIComponent(selected.violation.id)}/${path}`, method, body); toast.success("Đã cập nhật hồ sơ."); await reloadDetail(); return true; }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Không thể cập nhật hồ sơ."); return false; }
+  }
+  async function submitActionModal(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || !actionModal) return;
+    setActionBusy(true);
+    try {
+      let ok = false;
+      if (actionModal.kind === "edit-violation") {
+        await api(`/api/violations/${encodeURIComponent(selected.violation.id)}`, "PUT", {
+          description: actionModal.description.trim(),
+        });
+        toast.success("Đã cập nhật hồ sơ.");
+        await reloadDetail();
+        ok = true;
+      } else if (actionModal.kind === "suspend") {
+        ok = await perform("suspension", {
+          decisionNumber: actionModal.decisionNumber.trim(),
+          reason: actionModal.reason.trim(),
+          issuedOn: actionModal.issuedOn,
+          ...(actionModal.effectiveUntil ? { effectiveUntil: actionModal.effectiveUntil } : {}),
+        });
+      } else if (actionModal.kind === "edit-suspend") {
+        ok = await perform(
+          "suspension",
+          {
+            decisionNumber: actionModal.decisionNumber.trim(),
+            reason: actionModal.reason.trim(),
+            issuedOn: actionModal.issuedOn,
+            effectiveUntil: actionModal.effectiveUntil || null,
+          },
+          "PUT",
+        );
+      } else if (actionModal.kind === "remediation") {
+        ok = await perform("remediation", {
+          note: actionModal.note.trim(),
+          progress: Number(actionModal.progress),
+        });
+      } else if (actionModal.kind === "reject") {
+        ok = await perform("reject", { reason: actionModal.reason.trim() });
+      }
+      if (ok) setActionModal(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Không cập nhật được hồ sơ.");
+    } finally {
+      setActionBusy(false);
+    }
   }
   async function upload(file?: File) {
     if (!selected || !file) return;
     const reader = new FileReader(); reader.onload = async () => {
       const base64 = String(reader.result).split(",")[1] || "";
       await perform("evidences", { fileName: file.name, mediaType: file.type, contentBase64: base64 });
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }; reader.readAsDataURL(file);
   }
   const filtered = items;
@@ -143,18 +200,160 @@ export function ViPhamClient({ canCreate, canEdit, canApprove }: { canCreate: bo
     <Dialog open={Boolean(selected)} onOpenChange={(open)=>{if(!open)setSelected(null);}}><DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-3xl"><DialogHeader><DialogTitle>{selected?.violation.id} · {selected?.violation.facilityName}</DialogTitle><DialogDescription>{selected?.violation.facilityAddress} · {selected&&statusLabels[selected.violation.status]}</DialogDescription></DialogHeader>{selected&&<div className="space-y-5 text-sm">
       <section className="grid gap-2 rounded-lg border p-3 sm:grid-cols-2"><p><b>Loại:</b> {selected.violation.type}</p><p><b>Mức độ:</b> {selected.violation.severity}</p><p><b>Tình trạng cơ sở:</b> {{violation:"Vi phạm",unlicensed:"Không phép",insufficient:"Không đủ điều kiện"}[selected.violation.facilityCondition]||selected.violation.facilityCondition}</p><p><b>Ngày phát hiện:</b> {selected.violation.detectedOn}</p><p><b>Hạn khắc phục:</b> {selected.violation.remediationDeadline||"Chưa đặt"}</p><p className="sm:col-span-2"><b>Nội dung:</b> {selected.violation.description}</p></section>
       {selected.suspension&&<section className="rounded-lg border border-destructive/30 bg-destructive/5 p-3"><b>Đình chỉ · {selected.suspension.decision_number}</b><p>{selected.suspension.reason}</p><p>Ngày quyết định: {selected.suspension.issued_on}{selected.suspension.effective_until?` · Hết hiệu lực: ${selected.suspension.effective_until}`:""}</p></section>}
-      {canEdit&&selected.violation.status!=="completed"&&<div className="flex flex-wrap gap-2 border-b pb-4">
-        {["recorded","remediation","returned"].includes(selected.violation.status)&&<Button size="sm" variant="outline" onClick={()=>{const description=window.prompt("Nội dung vi phạm",selected.violation.description);if(description===null)return;void api(`/api/violations/${encodeURIComponent(selected.violation.id)}`,"PUT",{description}).then(()=>{toast.success("Đã cập nhật hồ sơ.");void reloadDetail();}).catch((e)=>toast.error(e instanceof Error?e.message:"Không cập nhật được hồ sơ."));}}>Sửa thông tin vi phạm</Button>}
-        {!selected.suspension&&<Button size="sm" variant="outline" onClick={()=>{const decisionNumber=window.prompt("Số quyết định đình chỉ");if(!decisionNumber)return;const reason=window.prompt("Lý do đình chỉ (tối thiểu 10 ký tự)");if(!reason)return;void perform("suspension",{decisionNumber,reason,issuedOn:new Date().toISOString().slice(0,10)});}}>Lập hồ sơ đình chỉ</Button>}
-        {selected.suspension&&<Button size="sm" variant="outline" onClick={()=>{const decisionNumber=window.prompt("Số quyết định đình chỉ",selected.suspension?.decision_number);if(!decisionNumber)return;const reason=window.prompt("Lý do đình chỉ",selected.suspension?.reason);if(!reason)return;void perform("suspension",{decisionNumber,reason,issuedOn:selected.suspension?.issued_on,effectiveUntil:selected.suspension?.effective_until},"PUT");}}>Sửa hồ sơ đình chỉ</Button>}
-        <Button size="sm" variant="outline" onClick={()=>{const note=window.prompt("Nội dung khắc phục (tối thiểu 3 ký tự)");if(!note)return;const raw=window.prompt("Tiến độ 0–100",String(selected.violation.progress));if(raw===null)return;void perform("remediation",{note,progress:Number(raw)});}}>Ghi nhận khắc phục</Button>
-        <label className="inline-flex cursor-pointer items-center"><span className="sr-only">Tải bằng chứng</span><input className="max-w-48 text-xs" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(e)=>void upload(e.target.files?.[0])}/></label>
+      {canEdit&&selected.violation.status!=="completed"&&<div className="flex flex-wrap items-center gap-2 border-b pb-4">
+        {["recorded","remediation","returned"].includes(selected.violation.status)&&<Button size="sm" variant="outline" onClick={()=>setActionModal({kind:"edit-violation",description:selected.violation.description})}>Sửa thông tin vi phạm</Button>}
+        {!selected.suspension&&<Button size="sm" variant="outline" onClick={()=>setActionModal({kind:"suspend",decisionNumber:"",reason:"",issuedOn:new Date().toISOString().slice(0,10),effectiveUntil:""})}>Lập hồ sơ đình chỉ</Button>}
+        {selected.suspension&&<Button size="sm" variant="outline" onClick={()=>setActionModal({kind:"edit-suspend",decisionNumber:selected.suspension?.decision_number||"",reason:selected.suspension?.reason||"",issuedOn:selected.suspension?.issued_on||new Date().toISOString().slice(0,10),effectiveUntil:selected.suspension?.effective_until||""})}>Sửa hồ sơ đình chỉ</Button>}
+        <Button size="sm" variant="outline" onClick={()=>setActionModal({kind:"remediation",note:"",progress:String(selected.violation.progress)})}>Ghi nhận khắc phục</Button>
+        <input ref={fileInputRef} className="sr-only" type="file" aria-label="Tải bằng chứng" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(e)=>void upload(e.target.files?.[0])}/>
+        <Button size="sm" type="button" variant="outline" onClick={()=>fileInputRef.current?.click()}><Paperclip className="size-4"/>Tải bằng chứng</Button>
         <Button size="sm" disabled={!selected.violation.evidenceCount||!selected.remediation.length} onClick={()=>void perform("submit-approval")}>Gửi duyệt</Button>
       </div>}
-      {canApprove&&selected.violation.status==="pending_approval"&&<div className="flex gap-2 border-b pb-4"><Button size="sm" onClick={()=>void perform("approve",{})}>Duyệt hoạt động trở lại</Button><Button size="sm" variant="destructive" onClick={()=>{const reason=window.prompt("Lý do từ chối (tối thiểu 5 ký tự)");if(reason)void perform("reject",{reason});}}>Từ chối</Button></div>}
+      {canApprove&&selected.violation.status==="pending_approval"&&<div className="flex flex-wrap gap-2 border-b pb-4"><Button size="sm" onClick={()=>void perform("approve",{})}>Duyệt hoạt động trở lại</Button><Button size="sm" variant="destructive" onClick={()=>setActionModal({kind:"reject",reason:""})}>Từ chối</Button></div>}
       <section><h3 className="mb-2 font-semibold">Tiến độ khắc phục</h3>{selected.remediation.length?selected.remediation.map((r)=><div key={r.id} className="mb-2 rounded-md border p-3"><p>{r.note}</p><p className="text-muted-foreground mt-1">Tiến độ {r.progress}% · {new Date(r.created_at).toLocaleString("vi-VN")}</p></div>):<p className="text-muted-foreground">Chưa có cập nhật khắc phục.</p>}</section>
       <section><h3 className="mb-2 font-semibold">Bằng chứng ({selected.evidences.length})</h3>{selected.evidences.length?selected.evidences.map((e)=><p key={e.id}><a className="text-primary underline" href={e.downloadUrl}>{e.file_name}</a> · {(e.file_size/1024).toFixed(0)} KB</p>):<p className="text-muted-foreground">Chưa có tài liệu chứng minh.</p>}</section>
       <section><h3 className="mb-2 font-semibold">Lịch sử trạng thái</h3>{selected.history.map((h,i)=><div key={`${h.occurred_at}-${i}`} className="border-l-2 pl-3 pb-3"><b>{h.to_status in statusLabels?statusLabels[h.to_status]:h.to_status}</b><p className="text-muted-foreground">{h.reason||"—"} · {h.actor_name} · {new Date(h.occurred_at).toLocaleString("vi-VN")}</p></div>)}</section>
     </div>}</DialogContent></Dialog>
+
+    <Dialog open={Boolean(actionModal)} onOpenChange={(open)=>{if(!open&&!actionBusy)setActionModal(null);}}>
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {actionModal?.kind === "edit-violation" && "Sửa thông tin vi phạm"}
+            {actionModal?.kind === "suspend" && "Lập hồ sơ đình chỉ"}
+            {actionModal?.kind === "edit-suspend" && "Sửa hồ sơ đình chỉ"}
+            {actionModal?.kind === "remediation" && "Ghi nhận khắc phục"}
+            {actionModal?.kind === "reject" && "Từ chối phê duyệt"}
+          </DialogTitle>
+          <DialogDescription>
+            Thông tin cập nhật sẽ được lưu kèm lịch sử trạng thái và nhật ký kiểm toán.
+          </DialogDescription>
+        </DialogHeader>
+        {actionModal && (
+          <form className="grid gap-3" onSubmit={submitActionModal}>
+            {actionModal.kind === "edit-violation" && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="vio-edit-desc">Nội dung vi phạm</Label>
+                <Textarea
+                  id="vio-edit-desc"
+                  required
+                  minLength={10}
+                  maxLength={2000}
+                  value={actionModal.description}
+                  onChange={(e) => setActionModal({ ...actionModal, description: e.target.value })}
+                />
+              </div>
+            )}
+            {(actionModal.kind === "suspend" || actionModal.kind === "edit-suspend") && (
+              <>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="vio-decision-no">Số quyết định đình chỉ</Label>
+                  <Input
+                    id="vio-decision-no"
+                    required
+                    maxLength={100}
+                    value={actionModal.decisionNumber}
+                    onChange={(e) =>
+                      setActionModal({ ...actionModal, decisionNumber: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="vio-issued-on">Ngày quyết định</Label>
+                    <Input
+                      id="vio-issued-on"
+                      type="date"
+                      required
+                      value={actionModal.issuedOn}
+                      onChange={(e) => setActionModal({ ...actionModal, issuedOn: e.target.value })}
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="vio-effective-until">Hết hiệu lực (nếu có)</Label>
+                    <Input
+                      id="vio-effective-until"
+                      type="date"
+                      value={actionModal.effectiveUntil}
+                      onChange={(e) =>
+                        setActionModal({ ...actionModal, effectiveUntil: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="vio-suspend-reason">Lý do đình chỉ (tối thiểu 10 ký tự)</Label>
+                  <Textarea
+                    id="vio-suspend-reason"
+                    required
+                    minLength={10}
+                    maxLength={2000}
+                    value={actionModal.reason}
+                    onChange={(e) => setActionModal({ ...actionModal, reason: e.target.value })}
+                  />
+                </div>
+              </>
+            )}
+            {actionModal.kind === "remediation" && (
+              <>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="vio-rem-note">Nội dung khắc phục (tối thiểu 3 ký tự)</Label>
+                  <Textarea
+                    id="vio-rem-note"
+                    required
+                    minLength={3}
+                    maxLength={2000}
+                    value={actionModal.note}
+                    onChange={(e) => setActionModal({ ...actionModal, note: e.target.value })}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="vio-rem-progress">Tiến độ hoàn thành (0–100%)</Label>
+                  <Input
+                    id="vio-rem-progress"
+                    type="number"
+                    required
+                    min={0}
+                    max={100}
+                    value={actionModal.progress}
+                    onChange={(e) => setActionModal({ ...actionModal, progress: e.target.value })}
+                  />
+                </div>
+              </>
+            )}
+            {actionModal.kind === "reject" && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="vio-reject-reason">Lý do từ chối (tối thiểu 5 ký tự)</Label>
+                <Textarea
+                  id="vio-reject-reason"
+                  required
+                  minLength={5}
+                  maxLength={2000}
+                  value={actionModal.reason}
+                  onChange={(e) => setActionModal({ ...actionModal, reason: e.target.value })}
+                />
+              </div>
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={actionBusy}
+                onClick={() => setActionModal(null)}
+              >
+                Hủy
+              </Button>
+              <Button
+                type="submit"
+                variant={actionModal.kind === "reject" ? "destructive" : "default"}
+                disabled={actionBusy}
+              >
+                {actionBusy ? "Đang lưu…" : "Xác nhận"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   </div>;
 }

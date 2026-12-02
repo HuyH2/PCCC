@@ -134,11 +134,19 @@ test(
     assert.equal(dashboard.status, 200);
     const dashboardHtml = await dashboard.text();
     assert.match(dashboardHtml, /Tra cứu toàn hệ thống/);
-    assert.match(dashboardHtml, /Vi phạm - Đình chỉ/);
+    assert.doesNotMatch(dashboardHtml, /Vi phạm - Đình chỉ/);
+    assert.doesNotMatch(dashboardHtml, /Sự cố cháy nổ - CNCH/);
+    assert.doesNotMatch(dashboardHtml, />t\(</);
     assert.match(dashboardHtml, /Báo cáo - Deadline/);
     assert.match(dashboardHtml, /Cơ sở theo cán bộ phụ trách/);
     assert.match(dashboardHtml, /CB-A03/);
     assert.doesNotMatch(dashboardHtml, /CB-OTHER/);
+    assert.ok(
+      (await request("/vi-pham", { cookie })).headers.get("location").endsWith("/khong-co-quyen"),
+    );
+    assert.ok(
+      (await request("/su-co", { cookie })).headers.get("location").endsWith("/khong-co-quyen"),
+    );
     const search = await (await request("/api/search?q=mau", { cookie })).json();
     assert.deepEqual(
       search.groups.facilities.items.map((item) => item.id),
@@ -317,6 +325,34 @@ test(
         .get("location")
         .endsWith("/khong-co-quyen"),
     );
+    const viewerDashboardHtml = await (await request("/", { cookie: viewerCookie })).text();
+    assert.doesNotMatch(viewerDashboardHtml, /Vi phạm - Đình chỉ/);
+    assert.ok(
+      (await request("/vi-pham", { cookie: viewerCookie })).headers
+        .get("location")
+        .endsWith("/khong-co-quyen"),
+    );
+    assert.ok(
+      (await request("/co-so/them", { cookie: adminCookie })).headers
+        .get("location")
+        .endsWith("/khong-co-quyen"),
+    );
+    const adminRoles = await (
+      await request("/api/authorization/roles", { cookie: adminCookie })
+    ).json();
+    const adminCurrentPerms = adminRoles.roles.find((r) => r.code === "A05").permissions;
+    assert.equal(
+      (
+        await request("/api/authorization/roles/A05/permissions", {
+          method: "PUT",
+          cookie: adminCookie,
+          body: { permissions: [...adminCurrentPerms, "M04.view"] },
+        })
+      ).status,
+      200,
+    );
+    assert.match(await (await request("/", { cookie: adminCookie })).text(), /Vi phạm - Đình chỉ/);
+    assert.equal((await request("/vi-pham", { cookie: adminCookie })).status, 200);
     const accountPage = await request("/quan-tri/tai-khoan", { cookie: adminCookie });
     assert.equal(accountPage.status, 200);
     assert.match(await accountPage.text(), /Quản lý tài khoản người dùng/);
