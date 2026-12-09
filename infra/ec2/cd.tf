@@ -12,7 +12,7 @@ resource "aws_iam_role" "release" {
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:HuyH2/PCCC:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:sub" = "repo:HuyH2@144602589/PCCC@1372785880:ref:refs/heads/main"
       } }
     }]
   })
