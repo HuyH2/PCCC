@@ -1,0 +1,40 @@
+resolver 127.0.0.11 valid=5s ipv6=off;
+
+upstream pccc_web {
+    zone pccc_web 64k;
+    server frontend:3000 resolve;
+}
+
+upstream pccc_api {
+    zone pccc_api 64k;
+    server backend:4000 resolve;
+}
+
+server {
+    listen 80;
+    server_name ${PCCC_DOMAIN};
+    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    location / { return 301 https://${PCCC_DOMAIN}$request_uri; }
+}
+
+server {
+    listen 8080;
+    location /api/ { proxy_pass http://pccc_api; }
+    location / { return 404; }
+}
+
+server {
+    listen 443 ssl;
+    server_name ${PCCC_DOMAIN};
+    ssl_certificate /etc/letsencrypt/live/${PCCC_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${PCCC_DOMAIN}/privkey.pem;
+
+    client_max_body_size 20m;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+
+    location /api/ { proxy_pass http://pccc_api; }
+    location / { proxy_pass http://pccc_web; }
+}

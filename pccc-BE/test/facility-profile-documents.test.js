@@ -1,4 +1,5 @@
 import test from "node:test";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -481,4 +482,35 @@ test("certificate issue date persists and rejects invalid chronology", async (t)
       400,
     );
   }
+});
+
+test("facility attachments use the configured S3 bucket and preserve authorized downloads", async (t) => {
+  const { request, login } = await fixture(t);
+  const prev = process.env.FACILITY_ATTACHMENT_BUCKET;
+  process.env.FACILITY_ATTACHMENT_BUCKET = "pccc-test-bucket";
+  t.after(() => {
+    if (prev === undefined) delete process.env.FACILITY_ATTACHMENT_BUCKET;
+    else process.env.FACILITY_ATTACHMENT_BUCKET = prev;
+  });
+  let stored;
+  t.mock.method(S3Client.prototype, "send", async (command) => {
+    assert.equal(command.input.Bucket, "pccc-test-bucket");
+    if (command instanceof PutObjectCommand) {
+      stored = command.input;
+      assert.match(stored.Key, /^facility-attachments\/[a-f0-9-]+\.pdf$/);
+      return {};
+    }
+    assert.ok(command instanceof GetObjectCommand);
+    assert.equal(command.input.Key, stored.Key);
+    return { Body: { transformToByteArray: async () => stored.Body } };
+  });
+  const cookie = await login("demo.can-bo");
+  const path = "/api/facilities/CS001/attachments";
+  const created = await request(path, { method: "POST", cookie, form: uploadForm() });
+  assert.equal(created.status, 201);
+  const url = `${path}/${created.data.attachment.id}/download`;
+  assert.equal((await request(url)).status, 401);
+  const file = await request(url, { cookie });
+  assert.equal(file.status, 200);
+  assert.deepEqual(file.data, stored.Body);
 });

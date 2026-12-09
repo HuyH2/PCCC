@@ -1,0 +1,32 @@
+services:
+  frontend:
+    restart: unless-stopped
+    scale: 2
+    ports: !reset []
+    environment:
+      BACKEND_URL: http://nginx:8080
+  backend:
+    restart: unless-stopped
+    scale: 2
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://pccc:${PCCC_LOCAL_DB_PASSWORD}@db:5432/${PCCC_APP_DATABASE:-pccc}
+      APP_ORIGIN: https://${PCCC_DOMAIN:?Set PCCC_DOMAIN to the public hostname}
+      AWS_REGION: ap-southeast-2
+      FACILITY_ATTACHMENT_BUCKET: ${FACILITY_ATTACHMENT_BUCKET:-}
+      COOKIE_SECURE: "true"
+  db:
+    restart: unless-stopped
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    environment:
+      PCCC_DOMAIN: ${PCCC_DOMAIN:?Set PCCC_DOMAIN to the public hostname}
+      NGINX_ENVSUBST_FILTER: "^PCCC_DOMAIN$"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/ec2/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/letsencrypt:/var/www/letsencrypt:ro
