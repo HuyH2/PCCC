@@ -1,0 +1,9 @@
+services:
+  backend:
+    depends_on: !reset {}
+    environment:
+      DATABASE_URL: ${PCCC_RDS_URL:?Set PCCC_RDS_URL for the pccc database}
+    volumes:
+      - /opt/pccc/rds-ca.pem:/etc/ssl/pccc-rds-ca.pem:ro
+  db:
+    profiles: ["local-postgres"]

@@ -17,6 +17,7 @@
     "check": "node scripts/check.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1187.0",
     "@electric-sql/pglite": "^0.5.11",
     "pg": "^8.23.1"
   }

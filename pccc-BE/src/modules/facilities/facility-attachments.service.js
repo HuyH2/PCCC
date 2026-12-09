@@ -1,3 +1,9 @@
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -24,6 +30,7 @@ import { personnelRow } from "./facility-personnel.service.js";
 // Configuration & Constants
 // ============================================================================
 
+const s3 = new S3Client({});
 const privateDirectory = fileURLToPath(
   new URL("../../private/facility-attachments/", import.meta.url),
 );
@@ -427,18 +434,32 @@ export async function uploadFacilityAttachment(
 
   const id = randomUUID();
   const storedName = `${id}.${detected.extension}`;
-  const root = storageRoot(directory);
-  const path = join(root, storedName);
+  const bucket = process.env.FACILITY_ATTACHMENT_BUCKET;
+  const key = `facility-attachments/${storedName}`;
+  const path = bucket ? null : join(storageRoot(directory), storedName);
   let created = false;
 
   try {
-    const descriptor = openSync(path, "wx", 0o600);
-    created = true;
-    try {
-      writeFileSync(descriptor, upload.bytes);
-      fsyncSync(descriptor);
-    } finally {
-      closeSync(descriptor);
+    if (bucket) {
+      await s3.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: upload.bytes,
+          ContentType: detected.contentType,
+          IfNoneMatch: "*",
+        }),
+      );
+      created = true;
+    } else {
+      const descriptor = openSync(path, "wx", 0o600);
+      created = true;
+      try {
+        writeFileSync(descriptor, upload.bytes);
+        fsyncSync(descriptor);
+      } finally {
+        closeSync(descriptor);
+      }
     }
 
     return await transaction(db, async () => {
@@ -465,7 +486,7 @@ export async function uploadFacilityAttachment(
           createHash("sha256").update(upload.bytes).digest("hex"),
           upload.issueDate,
           upload.expiryDate,
-          storedName,
+          bucket ? key : storedName,
           currentUser.id,
           now,
         );
@@ -495,7 +516,8 @@ export async function uploadFacilityAttachment(
   } catch (error) {
     if (created) {
       try {
-        unlinkSync(path);
+        if (bucket) await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+        else unlinkSync(path);
       } catch {
         // Preserve the original storage/database error.
       }
@@ -517,31 +539,47 @@ export async function facilityAttachmentFile(db, user, facilityId, attachmentId,
 
   assert(attachment, 404, "NOT_FOUND", "Không tìm thấy tài liệu trong cơ sở này.");
   assert(attachment.deleted_at === null, 404, "NOT_FOUND", "Tài liệu không còn hoạt động.");
+  const remote = attachment.storage_path === `facility-attachments/${attachment.stored_name}`;
   assert(
-    /^[a-f0-9-]+\.(pdf|png|jpg|jpeg|gif|webp|doc|docx|xls|xlsx)$/.test(attachment.storage_path) &&
-      attachment.storage_path === attachment.stored_name,
+    /^[a-f0-9-]+\.(pdf|png|jpg|jpeg|gif|webp|doc|docx|xls|xlsx)$/.test(attachment.stored_name) &&
+      (remote || attachment.storage_path === attachment.stored_name),
     500,
     "STORAGE_ERROR",
     "Thông tin lưu trữ tài liệu không hợp lệ.",
   );
 
-  const path = join(storageRoot(directory), attachment.storage_path);
   let bytes;
-
-  try {
-    const stat = lstatSync(path);
-    assert(
-      stat.isFile() && !stat.isSymbolicLink(),
-      410,
-      "DOCUMENT_MISSING",
-      "Tệp không còn trong kho lưu trữ.",
-    );
-    bytes = readFileSync(path);
-  } catch (error) {
-    if (error instanceof ApiError) {
+  if (remote) {
+    try {
+      const object = await s3.send(
+        new GetObjectCommand({
+          Bucket: process.env.FACILITY_ATTACHMENT_BUCKET,
+          Key: attachment.storage_path,
+        }),
+      );
+      bytes = Buffer.from(await object.Body.transformToByteArray());
+    } catch (error) {
+      if (error.name === "NoSuchKey")
+        throw new ApiError(410, "DOCUMENT_MISSING", "Tệp không còn trong kho lưu trữ.");
       throw error;
     }
-    throw new ApiError(410, "DOCUMENT_MISSING", "Tệp không còn trong kho lưu trữ.");
+  } else {
+    const path = join(storageRoot(directory), attachment.storage_path);
+    try {
+      const stat = lstatSync(path);
+      assert(
+        stat.isFile() && !stat.isSymbolicLink(),
+        410,
+        "DOCUMENT_MISSING",
+        "Tệp không còn trong kho lưu trữ.",
+      );
+      bytes = readFileSync(path);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
+      throw new ApiError(410, "DOCUMENT_MISSING", "Tệp không còn trong kho lưu trữ.");
+    }
   }
 
   assert(
